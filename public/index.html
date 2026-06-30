@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>chat_ts</title>
+    <style>
+      :root {
+        --bg: #0b1020;
+        --bg-2: #111933;
+        --panel: rgba(255, 255, 255, 0.06);
+        --panel-border: rgba(255, 255, 255, 0.12);
+        --text: #e9edf7;
+        --muted: #9aa6c4;
+        --accent: #6d8bff;
+        --accent-2: #9b6dff;
+        --bubble-other: rgba(255, 255, 255, 0.08);
+        --bubble-me: linear-gradient(135deg, #6d8bff, #9b6dff);
+        --webhook: #1fcf8b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          Helvetica, Arial, sans-serif;
+        color: var(--text);
+        background: radial-gradient(
+            1200px 600px at 10% -10%,
+            #1b2a55 0,
+            transparent 60%
+          ),
+          radial-gradient(1000px 500px at 110% 10%, #241a4d 0, transparent 55%),
+          linear-gradient(160deg, var(--bg), var(--bg-2));
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+
+      .app {
+        width: 100%;
+        max-width: 720px;
+        height: min(88vh, 820px);
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 20px;
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+        overflow: hidden;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--panel-border);
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .logo {
+        width: 38px;
+        height: 38px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 18px;
+        box-shadow: 0 8px 24px rgba(109, 139, 255, 0.45);
+      }
+
+      header h1 {
+        font-size: 16px;
+        margin: 0;
+        line-height: 1.2;
+      }
+      header p {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .status {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #f0566e;
+        transition: background 0.3s;
+      }
+      .dot.online {
+        background: var(--webhook);
+        box-shadow: 0 0 0 4px rgba(31, 207, 139, 0.18);
+      }
+
+      .messages {
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        scroll-behavior: smooth;
+      }
+      .messages::-webkit-scrollbar {
+        width: 8px;
+      }
+      .messages::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 8px;
+      }
+
+      .empty {
+        margin: auto;
+        text-align: center;
+        color: var(--muted);
+        font-size: 14px;
+        max-width: 360px;
+        line-height: 1.5;
+      }
+
+      .msg {
+        max-width: 78%;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        animation: pop 0.18s ease-out;
+      }
+      .msg.me {
+        align-self: flex-end;
+        align-items: flex-end;
+      }
+      .meta {
+        font-size: 11px;
+        color: var(--muted);
+        padding: 0 4px;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .bubble {
+        padding: 10px 14px;
+        border-radius: 16px;
+        line-height: 1.45;
+        font-size: 14px;
+        word-wrap: break-word;
+        white-space: pre-wrap;
+        background: var(--bubble-other);
+        border-bottom-left-radius: 5px;
+      }
+      .msg.me .bubble {
+        background: var(--bubble-me);
+        color: #fff;
+        border-bottom-left-radius: 16px;
+        border-bottom-right-radius: 5px;
+      }
+      .badge {
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--webhook);
+        border: 1px solid rgba(31, 207, 139, 0.4);
+        border-radius: 999px;
+        padding: 1px 7px;
+      }
+
+      .composer {
+        border-top: 1px solid var(--panel-border);
+        padding: 14px 16px;
+        background: rgba(255, 255, 255, 0.03);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .name-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .name-row input {
+        flex: 1;
+        max-width: 220px;
+        background: rgba(0, 0, 0, 0.25);
+        border: 1px solid var(--panel-border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 7px 10px;
+        font-size: 13px;
+        outline: none;
+      }
+      .send-row {
+        display: flex;
+        gap: 10px;
+        align-items: flex-end;
+      }
+      textarea {
+        flex: 1;
+        resize: none;
+        min-height: 44px;
+        max-height: 140px;
+        background: rgba(0, 0, 0, 0.25);
+        border: 1px solid var(--panel-border);
+        color: var(--text);
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 14px;
+        font-family: inherit;
+        outline: none;
+        transition: border 0.2s;
+      }
+      textarea:focus,
+      .name-row input:focus {
+        border-color: var(--accent);
+      }
+      button.send {
+        height: 44px;
+        padding: 0 20px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #fff;
+        font-weight: 600;
+        font-size: 14px;
+        cursor: pointer;
+        transition: transform 0.1s, opacity 0.2s;
+      }
+      button.send:hover {
+        transform: translateY(-1px);
+      }
+      button.send:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div class="logo">ç</div>
+        <div>
+          <h1>chat_ts</h1>
+          <p>mensagens criptografadas · webhook</p>
+        </div>
+        <div class="status">
+          <span class="dot" id="dot"></span>
+          <span id="status-text">conectando…</span>
+        </div>
+      </header>
+
+      <div class="messages" id="messages">
+        <div class="empty" id="empty">
+          Nenhuma mensagem ainda. Escreva algo abaixo — ou dispare o webhook de
+          entrada para ver uma mensagem aparecer aqui em tempo real.
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="name-row">
+          <label for="name">Seu nome:</label>
+          <input id="name" maxlength="60" placeholder="Anônimo" />
+        </div>
+        <div class="send-row">
+          <textarea
+            id="text"
+            placeholder="Escreva uma mensagem…  (Enter envia, Shift+Enter quebra linha)"
+          ></textarea>
+          <button class="send" id="send">Enviar</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const API = "/api/chat";
+      const els = {
+        messages: document.getElementById("messages"),
+        empty: document.getElementById("empty"),
+        name: document.getElementById("name"),
+        text: document.getElementById("text"),
+        send: document.getElementById("send"),
+        dot: document.getElementById("dot"),
+        statusText: document.getElementById("status-text"),
+      };
+
+      let lastId = 0;
+      const seen = new Set();
+
+      // Persist the chosen display name.
+      els.name.value = localStorage.getItem("chat_ts_name") || "";
+      els.name.addEventListener("input", () =>
+        localStorage.setItem("chat_ts_name", els.name.value),
+      );
+
+      function setOnline(online) {
+        els.dot.classList.toggle("online", online);
+        els.statusText.textContent = online ? "online" : "offline";
+      }
+
+      function escapeHtml(str) {
+        const div = document.createElement("div");
+        div.textContent = str;
+        return div.innerHTML;
+      }
+
+      function timeOf(iso) {
+        try {
+          return new Date(iso).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+        } catch {
+          return "";
+        }
+      }
+
+      function render(msg) {
+        if (seen.has(msg.id)) return;
+        seen.add(msg.id);
+        els.empty?.remove();
+
+        const myName = (els.name.value || "Anônimo").trim();
+        const mine = msg.source === "web" && msg.user === myName;
+
+        const wrap = document.createElement("div");
+        wrap.className = "msg" + (mine ? " me" : "");
+
+        const badge =
+          msg.source === "webhook"
+            ? '<span class="badge">webhook</span>'
+            : "";
+
+        wrap.innerHTML =
+          '<div class="meta">' +
+          escapeHtml(msg.user) +
+          badge +
+          "<span>" +
+          timeOf(msg.createdAt) +
+          "</span></div>" +
+          '<div class="bubble">' +
+          escapeHtml(msg.text) +
+          "</div>";
+
+        els.messages.appendChild(wrap);
+        els.messages.scrollTop = els.messages.scrollHeight;
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch(API + "/messages?since=" + lastId);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          setOnline(true);
+          for (const msg of data.messages) {
+            render(msg);
+            lastId = Math.max(lastId, msg.id);
+          }
+        } catch (err) {
+          setOnline(false);
+        }
+      }
+
+      async function send() {
+        const text = els.text.value.trim();
+        if (!text) return;
+        els.send.disabled = true;
+        try {
+          const res = await fetch(API + "/messages", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              user: els.name.value.trim() || "Anônimo",
+              text,
+            }),
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          els.text.value = "";
+          els.text.style.height = "auto";
+          await poll();
+        } catch (err) {
+          alert("Falha ao enviar a mensagem. Tente novamente.");
+        } finally {
+          els.send.disabled = false;
+          els.text.focus();
+        }
+      }
+
+      els.send.addEventListener("click", send);
+      els.text.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          send();
+        }
+      });
+      // Auto-grow the textarea.
+      els.text.addEventListener("input", () => {
+        els.text.style.height = "auto";
+        els.text.style.height = Math.min(els.text.scrollHeight, 140) + "px";
+      });
+
+      poll();
+      setInterval(poll, 1500);
+    </script>
+  </body>
+</html>
