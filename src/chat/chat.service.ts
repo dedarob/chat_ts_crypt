@@ -1,71 +1,92 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { CryptoService } from '../crypto/crypto.service';
+import { randomUUID } from 'crypto';
+import { Observable, Subject, interval, map, merge } from 'rxjs';
 import {
+  ChatMessage,
+  CreateMessageDto,
   MessageSource,
-  PublicMessage,
-  StoredMessage,
+  PingFrame,
 } from './chat.dto';
+
+/** A single SSE frame: either a real message or a heartbeat. */
+type StreamFrame = { data: ChatMessage | PingFrame };
 
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
 
-  /** Newest-last ring buffer. Bodies are stored encrypted. */
-  private readonly messages: StoredMessage[] = [];
-  private nextId = 1;
+  /**
+   * The relay. This is a hot stream with NO buffer — subscribers only receive
+   * messages published while they are connected. The server keeps zero
+   * history, so the whole chat is stateless and a page reload starts fresh.
+   */
+  private readonly events$ = new Subject<ChatMessage>();
 
-  private readonly maxMessages = Number(process.env.CHAT_MAX_MESSAGES ?? 500);
-  private readonly maxLength = Number(process.env.CHAT_MAX_LENGTH ?? 2000);
+  private readonly maxTextLength = Number(process.env.CHAT_MAX_LENGTH ?? 4000);
+  // Cap the base64 image payload (~ default 6 MB encoded ≈ 4.5 MB raw).
+  private readonly maxImageChars = Number(
+    process.env.CHAT_MAX_IMAGE_CHARS ?? 6_000_000,
+  );
   private readonly outboundWebhookUrl = process.env.WEBHOOK_URL?.trim();
 
-  constructor(private readonly crypto: CryptoService) {}
+  /** Live SSE stream consumed by the controller's @Sse() endpoint. */
+  stream(): Observable<StreamFrame> {
+    const messages$ = this.events$.pipe(map((m): StreamFrame => ({ data: m })));
+    const heartbeat$ = interval(20_000).pipe(
+      map((): StreamFrame => ({ data: { ping: true } })),
+    );
+    return merge(messages$, heartbeat$);
+  }
 
-  /** Store a message (encrypting the body) and, for web messages, fan it out. */
-  add(rawUser: string, rawText: string, source: MessageSource): PublicMessage {
-    const user = this.sanitize(rawUser, 'Anônimo', 60);
-    const text = this.sanitize(rawText, '', this.maxLength);
+  /** Validate, build, and broadcast a message. Returns the broadcast message. */
+  publish(input: CreateMessageDto, source: MessageSource): ChatMessage {
+    const user = this.sanitize(
+      input.user,
+      source === 'webhook' ? 'Suporte' : 'Anônimo',
+      60,
+    );
 
-    if (!text) {
-      throw new Error('Message text is required.');
+    const message = this.buildMessage(input, user, source);
+    this.events$.next(message);
+
+    // Fan out only UI-originated messages so inbound webhook messages
+    // don't loop straight back to their source.
+    if (source === 'web') {
+      void this.forwardToWebhook(message);
     }
 
-    const stored: StoredMessage = {
-      id: this.nextId++,
+    return message;
+  }
+
+  private buildMessage(
+    input: CreateMessageDto,
+    user: string,
+    source: MessageSource,
+  ): ChatMessage {
+    const base = {
+      id: randomUUID(),
       user,
-      encrypted: this.crypto.encrypt(text),
       source,
       createdAt: new Date().toISOString(),
     };
 
-    this.messages.push(stored);
-    if (this.messages.length > this.maxMessages) {
-      this.messages.shift();
+    if (input.image) {
+      if (input.image.length > this.maxImageChars) {
+        throw new Error('Image is too large after compression.');
+      }
+      return {
+        ...base,
+        kind: 'image',
+        image: input.image,
+        mime: this.sanitize(input.mime, 'image/webp', 40),
+      };
     }
 
-    // Only fan out messages typed in the UI, so inbound webhook
-    // messages don't loop straight back to their source.
-    if (source === 'web') {
-      void this.forwardToWebhook(user, text);
+    const text = this.sanitize(input.text, '', this.maxTextLength);
+    if (!text) {
+      throw new Error('Message text is required.');
     }
-
-    return this.toPublic(stored);
-  }
-
-  /** Decrypted messages with id strictly greater than `sinceId`. */
-  getSince(sinceId = 0): PublicMessage[] {
-    return this.messages
-      .filter((m) => m.id > sinceId)
-      .map((m) => this.toPublic(m));
-  }
-
-  private toPublic(m: StoredMessage): PublicMessage {
-    return {
-      id: m.id,
-      user: m.user,
-      text: this.crypto.decrypt(m.encrypted),
-      source: m.source,
-      createdAt: m.createdAt,
-    };
+    return { ...base, kind: 'text', text };
   }
 
   private sanitize(value: unknown, fallback: string, max: number): string {
@@ -75,19 +96,22 @@ export class ChatService {
     return trimmed.slice(0, max);
   }
 
-  private async forwardToWebhook(user: string, text: string): Promise<void> {
+  private async forwardToWebhook(message: ChatMessage): Promise<void> {
     if (!this.outboundWebhookUrl) return;
+
+    // Never ship the raw image bytes to the webhook — keep it light.
+    const summary =
+      message.kind === 'image' ? '[imagem]' : (message.text ?? '');
 
     try {
       const res = await fetch(this.outboundWebhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // `content` is the field Discord/Slack-style webhooks expect;
-        // user/text are included for generic consumers (n8n, Make, etc.).
         body: JSON.stringify({
-          content: `${user}: ${text}`,
-          user,
-          text,
+          content: `${message.user}: ${summary}`,
+          user: message.user,
+          text: summary,
+          kind: message.kind,
         }),
       });
       if (!res.ok) {
